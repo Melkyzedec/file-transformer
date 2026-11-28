@@ -3,6 +3,8 @@
 !.env.example
 .local/
 .venv/
+.venv-ancienne/
+.runtime/
 __pycache__/
 *.py[cod]
 retours-ressources/

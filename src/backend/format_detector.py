@@ -271,7 +271,8 @@ def _zip_variant(path):
                 return 'xlsx'
             if any(n.startswith('ppt/') for n in names):
                 return 'pptx'
-    except (zipfile.BadZipFile, OSError):
+    # Noms non UTF-8 ou version ZIP inconnue : archive illisible, pas un plantage.
+    except (zipfile.BadZipFile, OSError, UnicodeDecodeError, NotImplementedError):
         return 'zip'
     return 'zip'
 
@@ -393,7 +394,7 @@ def _is_json(path):
         with open(path, 'r', encoding='utf-8', errors='strict') as f:
             json.load(f)
         return True
-    except (OSError, ValueError, UnicodeDecodeError):
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError):
         return False
 
 

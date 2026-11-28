@@ -141,7 +141,7 @@ class AppAPI:
                 reason = 'invalid'
             elif self._is_windows_reserved_path(path):
                 reason = 'reserved'
-            elif os.path.islink(path):
+            elif self._is_link(path):
                 reason = 'shortcut'
             elif os.path.isdir(path):
                 reason = 'folder'
@@ -150,8 +150,13 @@ class AppAPI:
             elif os.path.splitext(path)[1].lower() in self._SHORTCUT_EXTENSIONS:
                 reason = 'shortcut'
             else:
-                files.append(self._file_info(path))
-                continue
+                # Un fichier corrompu ne doit pas faire échouer tout le lot.
+                try:
+                    files.append(self._file_info(path))
+                    continue
+                except (UnicodeDecodeError, NotImplementedError, RecursionError) as exc:
+                    logger.debug("Analyse impossible de %s", path, exc_info=exc)
+                    reason = 'invalid'
             ignored.append({'name': name, 'reason': reason})
         return {'files': files, 'ignored': ignored}
 
@@ -183,7 +188,7 @@ class AppAPI:
             return None
         if self._is_windows_reserved_path(path):
             return None
-        if os.path.islink(path) or not os.path.isfile(path):
+        if self._is_link(path) or not os.path.isfile(path):
             return None
         return format_detector.detect(path)
 
@@ -239,11 +244,11 @@ class AppAPI:
             if not isinstance(output_dir, str) or not output_dir.strip() or self._is_windows_reserved_path(output_dir):
                 return {'success': False, 'input_path': input_path, 'error': (
                     "Le dossier de destination n'est pas utilisable. Choisissez-en un autre.")}
-            if os.path.islink(output_dir):
+            if self._is_link(output_dir):
                 return {'success': False, 'input_path': input_path, 'error': (
                     "Le dossier de destination est un raccourci ou un lien. Choisissez directement le dossier réel.")}
 
-        if os.path.islink(input_path):
+        if self._is_link(input_path):
             return {'success': False, 'input_path': input_path, 'error': (
                 "Les raccourcis et liens ne sont pas pris en charge. Ajoutez directement le fichier d'origine.")}
 
@@ -324,7 +329,10 @@ class AppAPI:
                 return {'success': False, 'error': (
                     f"Ce fichier ({detection['label']}) ne peut pas être converti ici. Retirez-le de la liste.")}
 
-            with TemporaryDirectory(prefix='.file-transformer-', dir=destination) as directory:
+            # Un fichier temporaire encore verrouillé ne doit pas transformer en
+            # échec une conversion déjà publiée.
+            with TemporaryDirectory(prefix='.file-transformer-', dir=destination,
+                                    ignore_cleanup_errors=True) as directory:
                 staging = Path(directory)
                 first_output = Path(convert(input_path, str(staging / output_filename), options))
                 if not first_output.is_file():
@@ -447,6 +455,26 @@ class AppAPI:
         return message
 
     @staticmethod
+    def _is_link(path) -> bool:
+        """Lien symbolique ou jonction NTFS (os.path.isjunction : Python 3.12+)."""
+        if os.path.islink(path):
+            return True
+        isjunction = getattr(os.path, 'isjunction', None)
+        return bool(isjunction and isjunction(path))
+
+    @staticmethod
+    def _rename_with_retry(source, target, attempts=5):
+        """Renommage Windows : un antivirus peut verrouiller brièvement un fichier neuf."""
+        for attempt in range(1, attempts + 1):
+            try:
+                source.rename(target)
+                return
+            except PermissionError:
+                if attempt == attempts:
+                    raise
+                time.sleep(0.1 * attempt)
+
+    @staticmethod
     def _publish_outputs(staged_files, destination, stem):
         """Use one suffix for a whole conversion and never replace an existing file."""
         windows = os.name == 'nt'
@@ -465,7 +493,7 @@ class AppAPI:
                 for source, target in targets.items():
                     # Windows rename refuses to replace. POSIX rename would overwrite.
                     if windows:
-                        source.rename(target)
+                        AppAPI._rename_with_retry(source, target)
                     else:
                         os.link(source, target)
                     moved[source] = target
@@ -474,7 +502,7 @@ class AppAPI:
                 for source, target in reversed(list(moved.items())):
                     try:
                         if windows:
-                            target.rename(source)
+                            AppAPI._rename_with_retry(target, source)
                         else:
                             target.unlink()
                     except OSError:

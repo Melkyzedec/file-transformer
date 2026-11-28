@@ -1,5 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
+set "NoDefaultCurrentDirectoryInExePath=1"
 cd /d "%~dp0" || exit /b 1
 
 if not exist "main.py" goto :incomplete
@@ -17,21 +18,27 @@ if not defined BOOTSTRAP for /f "delims=" %%P in ('"%SystemRoot%\System32\where.
 if not defined BOOTSTRAP goto :missing_python
 
 echo [File Transformer] Creation de l'environnement Python local...
-"%BOOTSTRAP%" %BOOTSTRAP_ARGS% -m venv ".venv"
+"%BOOTSTRAP%" %BOOTSTRAP_ARGS% -I -m venv ".venv"
 if errorlevel 1 goto :venv_creation_failed
 
 :check_venv
 if not exist "%VENV_PYTHON%" goto :broken_venv
-"%VENV_PYTHON%" -c "import sys; raise SystemExit(sys.version_info < (3, 12))" >nul 2>&1
+"%VENV_PYTHON%" -I -c "import sys; raise SystemExit(sys.version_info < (3, 12))" >nul 2>&1
 if errorlevel 1 goto :broken_venv
 
-"%VENV_PYTHON%" -c "import webview, PIL, pypdfium2, xhtml2pdf, resvg_py, docx, markdown, reportlab, pillow_heif, imagecodecs, numpy" >nul 2>&1
+rem Reinstaller si requirements.txt a change depuis la derniere installation.
+"%VENV_PYTHON%" -I -c "import hashlib, pathlib; h = hashlib.sha256(pathlib.Path('requirements.txt').read_bytes()).hexdigest(); m = pathlib.Path('.venv/requirements.sha256'); raise SystemExit(not (m.is_file() and m.read_text().strip() == h))" >nul 2>&1
+if errorlevel 1 goto :install
+"%VENV_PYTHON%" -I -c "import webview, PIL, pypdfium2, xhtml2pdf, resvg_py, docx, markdown, reportlab, pillow_heif, imagecodecs, numpy" >nul 2>&1
 if not errorlevel 1 goto :launch
 
+:install
 echo [File Transformer] Installation des dependances dans .venv...
-"%VENV_PYTHON%" -m pip install --require-hashes -r "requirements.txt"
+"%VENV_PYTHON%" -I -m pip install --require-hashes -r "requirements.txt"
 if errorlevel 1 goto :dependencies_failed
-"%VENV_PYTHON%" -c "import webview, PIL, pypdfium2, xhtml2pdf, resvg_py, docx, markdown, reportlab, pillow_heif, imagecodecs, numpy"
+"%VENV_PYTHON%" -I -c "import webview, PIL, pypdfium2, xhtml2pdf, resvg_py, docx, markdown, reportlab, pillow_heif, imagecodecs, numpy"
+if errorlevel 1 goto :dependencies_failed
+"%VENV_PYTHON%" -I -c "import hashlib, pathlib; pathlib.Path('.venv/requirements.sha256').write_text(hashlib.sha256(pathlib.Path('requirements.txt').read_bytes()).hexdigest())"
 if errorlevel 1 goto :dependencies_failed
 
 :launch
@@ -60,7 +67,7 @@ call :probe "%~1"
 exit /b %errorlevel%
 
 :probe
-"%~1" %~2 -c "import sys; raise SystemExit(sys.version_info < (3, 12))" >nul 2>&1
+"%~1" %~2 -I -c "import sys; raise SystemExit(sys.version_info < (3, 12))" >nul 2>&1
 if errorlevel 1 exit /b 1
 set "BOOTSTRAP=%~1"
 set "BOOTSTRAP_ARGS=%~2"

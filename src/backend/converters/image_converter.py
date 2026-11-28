@@ -1,8 +1,10 @@
 import gzip
 import io
+import math
 import os
+import re
 import xml.etree.ElementTree as ET
-from PIL import Image
+from PIL import Image, ImageOps
 import resvg_py
 
 from converters.options import parse_keep_aspect_ratio, parse_quality
@@ -145,7 +147,8 @@ try:
         def _open(self):
             data = self.fp.read()
             _check_jxl_dimensions(data)
-            arr = imagecodecs.jpegxl_decode(data)
+            # index=0 : une animation ne doit pas allouer toutes ses images.
+            arr = imagecodecs.jpegxl_decode(data, index=0)
             if arr.dtype == np.uint16:
                 arr = (arr / 256).astype(np.uint8)
             elif arr.dtype in (np.float32, np.float64):
@@ -169,6 +172,51 @@ _SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
 _XLINK_NAMESPACE = 'http://www.w3.org/1999/xlink'
 ET.register_namespace('', _SVG_NAMESPACE)
 ET.register_namespace('xlink', _XLINK_NAMESPACE)
+
+_SVG_NUMBER = r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?'
+_SVG_LENGTH = re.compile(rf'\s*({_SVG_NUMBER})(px|pt|pc|mm|cm|in|em|ex|%)?\s*')
+# Pixels par unité, à la résolution par défaut de resvg (96 DPI, police de 12 px).
+_SVG_UNITS = {None: 1.0, 'px': 1.0, 'pt': 96 / 72, 'pc': 16.0, 'mm': 96 / 25.4,
+              'cm': 96 / 2.54, 'in': 96.0, 'em': 12.0, 'ex': 6.0}
+
+
+def _svg_intrinsic_size(svg_text: str):
+    """(largeur, hauteur) en pixels déclarées par la racine, ou None si indéterminables."""
+    root = ET.fromstring(svg_text)
+    view_box = None
+    parts = [p for p in re.split(r'[\s,]+', root.get('viewBox', '').strip()) if p]
+    if len(parts) == 4 and all(re.fullmatch(_SVG_NUMBER, p) for p in parts):
+        if float(parts[2]) > 0 and float(parts[3]) > 0:
+            view_box = (float(parts[2]), float(parts[3]))
+
+    # Une police redéfinie rend la taille des unités em/ex imprévisible.
+    custom_font = (
+        root.get('font-size') is not None or root.get('style') is not None
+        or any(element.tag.rsplit('}', 1)[-1] == 'style' for element in root.iter())
+    )
+
+    size = []
+    for axis, name in enumerate(('width', 'height')):
+        raw = root.get(name)
+        if raw is None:
+            raw = '100%'
+        match = _SVG_LENGTH.fullmatch(raw)
+        if not match:
+            return None
+        value, unit = float(match.group(1)), match.group(2)
+        if unit == '%':
+            if view_box is None:
+                return None
+            pixels = view_box[axis] * value / 100
+        elif unit in ('em', 'ex') and custom_font:
+            return None
+        else:
+            pixels = value * _SVG_UNITS[unit]
+        # Une taille nulle n'alloue rien : resvg la refuse lui-même (fichier vide).
+        if not (math.isfinite(pixels) and pixels >= 0):
+            return None
+        size.append(pixels)
+    return tuple(size)
 
 
 class ImageConverter:
@@ -232,7 +280,10 @@ class ImageConverter:
             return ImageConverter._convert_svg(input_path, output_path, options)
 
         # Open image with Pillow or fallback
-        with ImageConverter._open_image(input_path, options) as img:
+        with ImageConverter._open_image(input_path, options) as source:
+            # L'orientation EXIF n'est pas recopiée en sortie : on l'applique aux pixels.
+            img = ImageOps.exif_transpose(source)
+            img = ImageConverter._to_8_bits(img)
             # Handle RGBA to RGB for formats that don't support alpha (like JPEG)
             if ext_out in ImageConverter.JPEG_OUTPUTS and img.mode in ('RGBA', 'LA', 'P'):
                 background = Image.new('RGB', img.size, (255, 255, 255))
@@ -249,6 +300,33 @@ class ImageConverter:
             ImageConverter._save(img, output_path, ext_out, options)
 
         return output_path
+
+    @staticmethod
+    def _to_8_bits(img: Image.Image) -> Image.Image:
+        """Pillow écrête les images 16 bits à 255 : on garde l'octet de poids fort."""
+        if not img.mode.startswith('I;16'):
+            return img
+        import numpy as np
+        return Image.fromarray((np.asarray(img) >> 8).astype(np.uint8))
+
+    @staticmethod
+    def _check_svg_render_size(svg_text: str, zoom: float) -> None:
+        """Refuse un SVG trop grand avant que resvg n'alloue l'image."""
+        size = _svg_intrinsic_size(svg_text)
+        if size is None:
+            raise ValueError(
+                "Les dimensions de ce dessin SVG sont indéterminables. Ajoutez-lui une largeur et une "
+                "hauteur (ou un attribut viewBox) dans son logiciel, puis réessayez."
+            )
+        max_side = ImageConverter.MAX_DIMENSION
+        max_pixels = 2 * Image.MAX_IMAGE_PIXELS if Image.MAX_IMAGE_PIXELS else None
+        width, height = (side * zoom for side in size)
+        too_wide = width > max_side or height > max_side
+        if too_wide or (max_pixels and math.ceil(width) * math.ceil(height) > max_pixels):
+            raise ValueError(
+                f"Image SVG trop grande à ce DPI : plafond de {max_side} pixels de côté et "
+                f"{max_pixels} pixels au total."
+            )
 
     @staticmethod
     def _parse_dimension(value, label: str) -> int:
@@ -307,7 +385,7 @@ class ImageConverter:
                 try:
                     import imagecodecs
                     import numpy as np
-                    arr = imagecodecs.jpegxl_decode(data)
+                    arr = imagecodecs.jpegxl_decode(data, index=0)
                     if arr.dtype == np.uint16:
                         arr = (arr / 256).astype(np.uint8)
                     elif arr.dtype in (np.float32, np.float64):
@@ -432,6 +510,13 @@ class ImageConverter:
             svg_text = ImageConverter._strip_external_svg_references(
                 ImageConverter._read_svg_text(input_path)
             )
+        except Exception as e:
+            raise RuntimeError(f"Échec de conversion SVG : {e}") from e
+
+        # Hors des blocs try : ce message doit parvenir tel quel à l'utilisateur.
+        ImageConverter._check_svg_render_size(svg_text, zoom)
+
+        try:
             png_bytes = resvg_py.svg_to_bytes(svg_string=svg_text, zoom=zoom)
             with Image.open(io.BytesIO(png_bytes)) as img:
                 img = ImageConverter._resize_image(img, options)
