@@ -117,7 +117,7 @@ class _SafeMarkdownExtension(Extension):
     def extendMarkdown(self, md):
         md.preprocessors.deregister('html_block', strict=False)
         md.inlinePatterns.deregister('html', strict=False)
-        # Après attr_list (priorité 8), qui peut ajouter des attributs.
+        # En dernier, après tout traitement susceptible d'ajouter des attributs.
         md.treeprocessors.register(_NeutralizeActiveHtml(md), 'neutralize_active_html', 1)
 
 
@@ -132,6 +132,9 @@ class DocumentConverter:
     MAX_DOCX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
     MAX_DOCX_ENTRIES = 2000
     MAX_DOCX_COMPRESSION_RATIO = 100
+    # python-docx répète chaque cellule autant de fois que son gridSpan.
+    MAX_DOCX_TABLE_CELLS = 100_000
+    MAX_DOCX_TOTAL_CELLS = 500_000
     # Export PDF -> images : plafonds vérifiés sur les dimensions déclarées
     # des pages, avant tout rendu (un PDF de quelques octets peut déclarer une
     # page de 14 400 pt de côté).
@@ -397,11 +400,36 @@ class DocumentConverter:
             raise ValueError("Fichier DOCX corrompu ou archive ZIP invalide.") from exc
 
     @staticmethod
+    def _check_docx_table_cells(tables) -> None:
+        """Compte les cellules déclarées avant que row.cells ne les matérialise."""
+        total = 0
+        for table in tables:
+            cells = 0
+            widest = 1
+            for tr in table._tbl.tr_lst:
+                for tc in tr.tc_lst:
+                    span = max(1, tc.grid_span)
+                    # Une fusion verticale reprend la cellule d'origine, donc sa
+                    # largeur : on la majore par la plus large déjà rencontrée.
+                    if tc.vMerge == 'continue':
+                        span = max(span, widest)
+                    widest = max(widest, span)
+                    cells += span
+                    total += span
+                    if cells > DocumentConverter.MAX_DOCX_TABLE_CELLS or total > DocumentConverter.MAX_DOCX_TOTAL_CELLS:
+                        raise ValueError(
+                            "Ce document Word contient un tableau démesuré (trop de cellules fusionnées ou "
+                            "répétées) : il n'a pas été converti, par précaution. Simplifiez ses tableaux dans "
+                            "Word, puis réessayez."
+                        )
+
+    @staticmethod
     def _convert_docx(input_path: str, output_path: str, ext_out: str, options: dict) -> str:
         DocumentConverter._validate_docx_archive(input_path)
         with open(input_path, 'rb') as docx_file:
             doc = docx.Document(docx_file)
         paragraphs = [p.text for p in doc.paragraphs]
+        DocumentConverter._check_docx_table_cells(doc.tables)
         tables = [
             [[cell.text.strip() for cell in row.cells] for row in table.rows]
             for table in doc.tables
@@ -445,7 +473,10 @@ class DocumentConverter:
 
         html_body = markdown.markdown(
             md_content,
-            extensions=['extra', 'codehilite', 'tables', 'toc', _SafeMarkdownExtension()],
+            # Sous-extensions de « extra » sans attr_list (attributs libres, dont
+            # onclick) ni md_in_html (HTML brut).
+            extensions=['abbr', 'def_list', 'fenced_code', 'footnotes', 'tables',
+                        'codehilite', 'toc', _SafeMarkdownExtension()],
         )
         full_html = f"""<!DOCTYPE html>
 <html>

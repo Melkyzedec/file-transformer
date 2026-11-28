@@ -128,14 +128,28 @@ class TestZeroOptionMorte(_TempCase):
                 working.add(target)
         return working
 
+    def test_une_fixture_mal_detectee_echoue_au_lieu_d_etre_ignoree(self):
+        """T1 : seul un encodeur absent justifie un skip, jamais une assertion en échec."""
+        class _Sonde(TestZeroOptionMorte):
+            def runTest(self):
+                self._check({"png": lambda: b"GIF89a CANARY_TEST_ contenu non PNG"})
+
+        result = unittest.TestResult()
+        _Sonde("runTest").run(result)
+        self.assertTrue(
+            any("mal détectée" in trace for _, trace in result.failures),
+            msg=f"Assertion avalée : échecs={result.failures}, ignorés={result.skipped}",
+        )
+
     def _check(self, fixtures):
         sources = {}
         for fmt, factory in fixtures.items():
             with self.subTest(fixture=fmt):
                 try:
-                    sources[fmt] = self._fixture(fmt, factory)
+                    data = factory()
                 except Exception as exc:  # encodeur absent sur cette machine
                     self.skipTest(f"Impossible de créer la fixture {fmt} : {exc}")
+                sources[fmt] = self._fixture(fmt, lambda: data)
         offered = frontend_targets([{"category": cat, "format": fmt} for fmt, (_, cat) in sources.items()])
         dead_total = 0
         for fmt, (path, category) in sources.items():
