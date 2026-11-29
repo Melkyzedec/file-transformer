@@ -1,3 +1,4 @@
+from contextlib import suppress
 import gzip
 import io
 import math
@@ -9,11 +10,9 @@ import resvg_py
 
 from converters.options import parse_keep_aspect_ratio, parse_quality
 
-try:
+with suppress(Exception):
     import pillow_heif
     pillow_heif.register_heif_opener()
-except Exception:
-    pass
 
 def _extract_jxl_codestream(data: bytes) -> bytes:
     """Extrait le flux brut JPEG XL (depuis un flux nu ou un conteneur ISOBMFF)."""
@@ -135,7 +134,7 @@ def _check_jxl_dimensions(data: bytes) -> None:
         )
 
 
-try:
+with suppress(Exception):
     from PIL import ImageFile
     import imagecodecs
     import numpy as np
@@ -164,8 +163,6 @@ try:
     Image.register_open('JXL', JxlImageFile, _accept_jxl)
     Image.register_extension('JXL', '.jxl')
     Image.register_mime('JXL', 'image/jxl')
-except Exception:
-    pass
 
 
 _SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
@@ -180,9 +177,21 @@ _SVG_UNITS = {None: 1.0, 'px': 1.0, 'pt': 96 / 72, 'pc': 16.0, 'mm': 96 / 25.4,
               'cm': 96 / 2.54, 'in': 96.0, 'em': 12.0, 'ex': 6.0}
 
 
+def _parse_svg_safely(svg_text: str) -> ET.Element:
+    """Parse an SVG after rejecting DTD and entity declarations."""
+    if not isinstance(svg_text, str):
+        raise ValueError("SVG invalide : contenu textuel requis.")
+    if re.search(r'<!\s*(?:DOCTYPE|ENTITY)\b', svg_text, re.IGNORECASE):
+        raise ValueError("SVG non autorisé : DOCTYPE/ENTITY interdit")
+    try:
+        return ET.fromstring(svg_text)  # noqa: S314
+    except UnicodeError as exc:
+        raise ValueError("SVG invalide : encodage Unicode incorrect.") from exc
+
+
 def _svg_intrinsic_size(svg_text: str):
     """(largeur, hauteur) en pixels déclarées par la racine, ou None si indéterminables."""
-    root = ET.fromstring(svg_text)
+    root = _parse_svg_safely(svg_text)
     view_box = None
     parts = [p for p in re.split(r'[\s,]+', root.get('viewBox', '').strip()) if p]
     if len(parts) == 4 and all(re.fullmatch(_SVG_NUMBER, p) for p in parts):
@@ -382,7 +391,7 @@ class ImageConverter:
                 with open(input_path, 'rb') as f:
                     data = f.read()
                 _check_jxl_dimensions(data)
-                try:
+                with suppress(Exception):
                     import imagecodecs
                     import numpy as np
                     arr = imagecodecs.jpegxl_decode(data, index=0)
@@ -391,8 +400,6 @@ class ImageConverter:
                     elif arr.dtype in (np.float32, np.float64):
                         arr = (np.clip(arr, 0, 1) * 255).astype(np.uint8)
                     return Image.fromarray(arr)
-                except Exception:
-                    pass
             raise e
 
     @staticmethod
@@ -445,7 +452,7 @@ class ImageConverter:
         une entité.
         """
         try:
-            root = ET.fromstring(svg_text)
+            root = _parse_svg_safely(svg_text)
         except ET.ParseError as exc:
             raise ValueError(f"SVG invalide : {exc}") from exc
         for element in root.iter():
@@ -461,7 +468,7 @@ class ImageConverter:
     def _save(img: Image.Image, output_path: str, ext_out: str, options: dict) -> None:
         """Enregistre l'image dans le format demandé avec les bonnes options."""
         if ext_out == 'jxl':
-            try:
+            with suppress(Exception):
                 import imagecodecs
                 import numpy as np
                 quality = parse_quality(options)
@@ -470,8 +477,6 @@ class ImageConverter:
                 with open(output_path, 'wb') as f:
                     f.write(data)
                 return
-            except Exception:
-                pass
 
         pil_format = ImageConverter.PIL_FORMATS.get(ext_out)
         save_args = {}
