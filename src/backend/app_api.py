@@ -563,14 +563,17 @@ class AppAPI:
         key = os.path.normcase(str(resolved))
         try:
             if key in self._allowed_open_paths and resolved.is_file():
-                subprocess.Popen([explorer_exe, f"/select,{resolved}"], shell=False)
+                # Safe: authorized path, fixed arguments, shell disabled.
+                subprocess.Popen([explorer_exe, f"/select,{resolved}"], shell=False)  # noqa: S603
                 return True
             if key in self._allowed_open_dirs and resolved.is_dir():
-                subprocess.Popen([explorer_exe, str(resolved)], shell=False)
+                # Safe: authorized folder, fixed arguments, shell disabled.
+                subprocess.Popen([explorer_exe, str(resolved)], shell=False)  # noqa: S603
                 return True
             parent_key = os.path.normcase(str(resolved.parent))
             if parent_key in self._allowed_open_dirs and resolved.parent.is_dir():
-                subprocess.Popen([explorer_exe, str(resolved.parent)], shell=False)
+                # Safe: authorized parent folder, fixed arguments, shell disabled.
+                subprocess.Popen([explorer_exe, str(resolved.parent)], shell=False)  # noqa: S603
                 return True
         except OSError:
             return False

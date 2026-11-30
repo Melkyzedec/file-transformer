@@ -70,8 +70,14 @@ class TestM1SvgSansRessourcesLocales(_TempCase):
         }
         for label, svg_text in cases.items():
             with self.subTest(label):
-                pixel = self._render_center(svg_text)
-                self.assertNotEqual(pixel[:3], RED, msg=f"Image locale incrustée ({label})")
+                if label == "entité XML":
+                    svg_path = self.svg_dir / "CANARY_TEST_entity.svg"
+                    svg_path.write_text(svg_text, encoding="utf-8")
+                    res = self.convert(svg_path, "png", dpi=72)
+                    self.assertFalse(res["success"], msg="Un SVG avec DOCTYPE/ENTITY doit être refusé")
+                else:
+                    pixel = self._render_center(svg_text)
+                    self.assertNotEqual(pixel[:3], RED, msg=f"Image locale incrustée ({label})")
 
     def test_svg_inline_data_uri_and_internal_references_still_render(self):
         """Contrôle positif : data: et références internes (#id) restent permises."""
