@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Tranche 2, M7, M8 et M9 : détection HTML/SVG, encodages Unicode, version de Python.
 
 Données exclusivement fictives (CANARY_TEST_ / @example.test).

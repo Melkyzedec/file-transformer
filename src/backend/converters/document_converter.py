@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 import html
 from html.parser import HTMLParser
 import logging
@@ -7,18 +10,43 @@ import re
 import zipfile
 
 import docx
+from docx.table import _Cell
 import markdown
 from markdown.extensions import Extension
 from markdown.treeprocessors import Treeprocessor
 import pypdfium2 as pdfium
 from PIL import Image
 from xhtml2pdf import pisa
-from xhtml2pdf.config.resources import ResourceAccessPolicy
+from xhtml2pdf.config.resources import ResourceAccessError, ResourceAccessPolicy
 from xhtml2pdf.default import DEFAULT_CSS
+from xhtml2pdf.files import InlineDataURI
 
 from converters.options import parse_quality
+from format_detector import bounded_zip_stream
+from raster_formats import matches_raster_mime
 
 logging.getLogger('xhtml2pdf').setLevel(logging.ERROR)
+
+
+class _RasterPdfResourcePolicy(ResourceAccessPolicy):
+    """Identifies renders that accept only validated raster data URIs."""
+
+
+# The pinned xhtml2pdf release exposes size checks on its policy, but no
+# byte-level hook. Filter decoded bytes at the fetch boundary, including the
+# callers that bypass link_callback. Keep other xhtml2pdf policies unaffected.
+_extract_inline_pdf_data = InlineDataURI.extract_data
+
+
+def _extract_validated_inline_pdf_data(resource):
+    data = _extract_inline_pdf_data(resource)
+    if isinstance(resource.policy, _RasterPdfResourcePolicy):
+        if not data or not matches_raster_mime(resource.mimetype.lower(), data):
+            raise ResourceAccessError("Image intégrée non prise en charge.")
+    return data
+
+
+InlineDataURI.extract_data = _extract_validated_inline_pdf_data
 
 
 class _HtmlTextExtractor(HTMLParser):
@@ -135,6 +163,7 @@ class DocumentConverter:
     # python-docx répète chaque cellule autant de fois que son gridSpan.
     MAX_DOCX_TABLE_CELLS = 100_000
     MAX_DOCX_TOTAL_CELLS = 500_000
+    MAX_DOCX_TEXT_CHARS = 10 * 1024 * 1024
     # Export PDF -> images : plafonds vérifiés sur les dimensions déclarées
     # des pages, avant tout rendu (un PDF de quelques octets peut déclarer une
     # page de 14 400 pt de côté).
@@ -169,7 +198,7 @@ class DocumentConverter:
 
     # Aucune ressource externe : ni réseau (allow_remote=False), ni fichier local
     # (base_dir=None refuse toute lecture). Les images data: restent rendues.
-    _PDF_RESOURCE_POLICY = ResourceAccessPolicy(allow_remote=False, base_dir=None)
+    _PDF_RESOURCE_POLICY = _RasterPdfResourcePolicy(allow_remote=False, base_dir=None)
 
     @staticmethod
     def convert(input_path: str, output_path: str, options: dict = None) -> str:
@@ -378,10 +407,10 @@ class DocumentConverter:
             doc.close()
 
     @staticmethod
-    def _validate_docx_archive(input_path: str) -> None:
+    def _validate_docx_archive(archive_stream) -> None:
         """Contrôle anti-bombe ZIP avant ouverture par python-docx."""
         try:
-            with zipfile.ZipFile(input_path, 'r') as zf:
+            with zipfile.ZipFile(archive_stream, 'r') as zf:
                 infos = zf.infolist()
                 if len(infos) > DocumentConverter.MAX_DOCX_ENTRIES:
                     raise ValueError("Archive DOCX trop complexe (trop d'entrées).")
@@ -400,20 +429,29 @@ class DocumentConverter:
             raise ValueError("Fichier DOCX corrompu ou archive ZIP invalide.") from exc
 
     @staticmethod
-    def _check_docx_table_cells(tables) -> None:
-        """Compte les cellules déclarées avant que row.cells ne les matérialise."""
+    def _read_docx_tables(tables, text_chars):
+        """Budget the repeated cell text before expanding any row."""
         total = 0
+        compact_tables = []
         for table in tables:
             cells = 0
-            widest = 1
+            previous_merges = {}
+            rows = []
             for tr in table._tbl.tr_lst:
+                column = tr.grid_before
+                merges = {}
+                row = []
                 for tc in tr.tc_lst:
                     span = max(1, tc.grid_span)
-                    # Une fusion verticale reprend la cellule d'origine, donc sa
-                    # largeur : on la majore par la plus large déjà rencontrée.
-                    if tc.vMerge == 'continue':
-                        span = max(span, widest)
-                    widest = max(widest, span)
+                    merge = tc.vMerge
+                    if merge == 'continue':
+                        text, above_span = previous_merges.get(column, ('', 0))
+                        if above_span != span:
+                            raise ValueError("Ce document Word contient une fusion de cellules invalide.")
+                    else:
+                        text = _Cell(tc, table).text.strip()
+                    if merge is not None:
+                        merges[column] = (text, span)
                     cells += span
                     total += span
                     if cells > DocumentConverter.MAX_DOCX_TABLE_CELLS or total > DocumentConverter.MAX_DOCX_TOTAL_CELLS:
@@ -422,18 +460,36 @@ class DocumentConverter:
                             "répétées) : il n'a pas été converti, par précaution. Simplifiez ses tableaux dans "
                             "Word, puis réessayez."
                         )
+                    text_chars += len(text) * span
+                    if text_chars > DocumentConverter.MAX_DOCX_TEXT_CHARS:
+                        raise ValueError(
+                            "Ce document Word contient trop de texte cumulé. Réduisez le texte ou scindez "
+                            "le document dans Word, puis réessayez."
+                        )
+                    row.append((text, span))
+                    column += span
+                previous_merges = merges
+                rows.append(row)
+            compact_tables.append(rows)
+        return [
+            [[text for text, span in row for _ in range(span)] for row in rows]
+            for rows in compact_tables
+        ]
 
     @staticmethod
     def _convert_docx(input_path: str, output_path: str, ext_out: str, options: dict) -> str:
-        DocumentConverter._validate_docx_archive(input_path)
         with open(input_path, 'rb') as docx_file:
-            doc = docx.Document(docx_file)
+            try:
+                archive_stream = bounded_zip_stream(docx_file)
+            except zipfile.BadZipFile as exc:
+                raise ValueError("Fichier DOCX corrompu ou archive ZIP invalide.") from exc
+            DocumentConverter._validate_docx_archive(archive_stream)
+            doc = docx.Document(archive_stream)
         paragraphs = [p.text for p in doc.paragraphs]
-        DocumentConverter._check_docx_table_cells(doc.tables)
-        tables = [
-            [[cell.text.strip() for cell in row.cells] for row in table.rows]
-            for table in doc.tables
-        ]
+        text_chars = sum(map(len, paragraphs))
+        if text_chars > DocumentConverter.MAX_DOCX_TEXT_CHARS:
+            raise ValueError("Ce document Word contient trop de texte cumulé. Scindez-le dans Word, puis réessayez.")
+        tables = DocumentConverter._read_docx_tables(doc.tables, text_chars)
 
         if ext_out in ('txt', 'md'):
             blocks = [p for p in paragraphs if p.strip()]
@@ -478,11 +534,13 @@ class DocumentConverter:
             extensions=['abbr', 'def_list', 'fenced_code', 'footnotes', 'tables',
                         'codehilite', 'toc', _SafeMarkdownExtension()],
         )
+        image_policy = ('<meta http-equiv="Content-Security-Policy" content="img-src data:">\n'
+                        if ext_out == 'html' else '')
         full_html = f"""<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
-<style>
+{image_policy}<style>
 body {{ font-family: Helvetica, Arial, sans-serif; line-height: 1.6; padding: 20px; color: #333; }}
 pre, code {{ background-color: #f4f4f4; padding: 4px 8px; font-family: Courier, monospace; }}
 table {{ width: 100%; margin: 15px 0; }}

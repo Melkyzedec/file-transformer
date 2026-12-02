@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Validation des options de conversion reçues de l'interface."""
 
 DEFAULT_QUALITY = 90

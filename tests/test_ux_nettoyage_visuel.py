@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Correctif UX 5 (XS) : nettoyage visuel et accessibilité de l'écran principal.
 
 Contrôles « code pur » sur index.html, styles.css et app.js : aucune

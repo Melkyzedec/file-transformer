@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Durcissement QA v12 : un test par correctif (V1 à V7, V9, V10, L1, L2, L4).
 
 Données exclusivement fictives (CANARY_TEST_). Aucun appel réseau.
@@ -173,6 +176,9 @@ class TestV4MarkdownSansAttrList(_TempCase):
         self.assertNotIn("extra", extensions)
         self.assertNotIn("attr_list", extensions)
         output = Path(res["output_path"]).read_text(encoding="utf-8")
+        csp_meta = '<meta http-equiv="Content-Security-Policy" content="img-src data:">'
+        self.assertIn(csp_meta, output)
+        output = output.replace(csp_meta, "", 1)
         self.assertEqual(_active_html_findings(output), [])
         self.assertNotIn('class="a"', output)
         self.assertIn("<table>", output)
@@ -285,7 +291,7 @@ class TestV10L2PublicationEtJonctions(_TempCase):
             return real_rename(self_path, destination)
 
         with mock.patch.object(Path, "rename", flaky), mock.patch("app_api.time.sleep") as sleep:
-            app_api.AppAPI._rename_with_retry(source, target)
+            app_api.AppAPI._with_permission_retry(source.rename, target)
         self.assertEqual(len(attempts), 3)
         self.assertEqual(sleep.call_count, 2)
         self.assertTrue(target.is_file())
@@ -295,7 +301,7 @@ class TestV10L2PublicationEtJonctions(_TempCase):
         with mock.patch.object(Path, "rename", side_effect=error) as rename, \
                 mock.patch("app_api.time.sleep"):
             with self.assertRaises(PermissionError):
-                app_api.AppAPI._rename_with_retry(self._source(), self.root / "CANARY_TEST_x")
+                app_api.AppAPI._with_permission_retry(self._source().rename, self.root / "CANARY_TEST_x")
         self.assertGreater(rename.call_count, 1)
         self.assertLessEqual(rename.call_count, 10)
 

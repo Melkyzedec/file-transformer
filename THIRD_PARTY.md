@@ -1,6 +1,9 @@
+<!-- SPDX-FileCopyrightText: 2026 Melkyzedec -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+
 # Dépendances et licences
 
-Les paquets listés dans `requirements.txt` et le runtime Microsoft Edge WebView2 sont installés séparément par l’utilisateur. Ce dépôt contient uniquement les sources de File Transformer (licence MIT) et une image de test synthétique.
+Les paquets listés dans `requirements.txt` et le runtime Microsoft Edge WebView2 sont installés séparément par l’utilisateur. Ce dépôt contient uniquement les sources de File Transformer (licence `AGPL-3.0-only`) et une image de test synthétique.
 
 ## Dépendances directes (`requirements.txt`)
 
@@ -9,7 +12,7 @@ Les paquets listés dans `requirements.txt` et le runtime Microsoft Edge WebView
 | pywebview | 6.2.1 | BSD-3-Clause |
 | Pillow | 13.0.0 | MIT-CMU |
 | pypdfium2 | 5.15.2 | Apache-2.0 / BSD-3-Clause (PDFium et dépendances permissives de la roue) |
-| xhtml2pdf | 0.2.28 | Apache-2.0 |
+| xhtml2pdf | 0.2.29 | Apache-2.0 |
 | resvg-py | 0.5.0 | MIT (encapsule `resvg`, Apache-2.0 / MIT) |
 | python-docx | 1.2.0 | MIT |
 | Markdown | 3.11.3 | BSD-3-Clause |

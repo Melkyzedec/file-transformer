@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Tranche 2, M5 : les conversions produisent le bon contenu, pas seulement un fichier.
 
 Fixture à quatre aplats (tests/fixtures/exemple.png, celle du README) et

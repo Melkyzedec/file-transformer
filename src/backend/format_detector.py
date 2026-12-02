@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """
 Détection automatique du format réel d'un fichier.
 
@@ -10,6 +13,7 @@ réalité un JPEG, un .txt qui est un PDF, un .jfif renommé en .jpg, etc.).
 import json
 import os
 import re
+import struct
 import zipfile
 
 # --- Table des formats connus -------------------------------------------------
@@ -50,6 +54,7 @@ FORMATS = {
     'xml':  {'ext': '.xml',  'label': 'XML',              'mime': 'application/xml', 'category': 'document', 'supported': False},
     'csv':  {'ext': '.csv',  'label': 'CSV',              'mime': 'text/csv',      'category': 'document', 'supported': False},
     'zip':  {'ext': '.zip',  'label': 'Archive ZIP',      'mime': 'application/zip', 'category': 'unknown', 'supported': False},
+    'eps':  {'ext': '.eps',  'label': 'PostScript / EPS', 'mime': 'application/postscript', 'category': 'image', 'supported': False},
 }
 
 # Extension déclarée -> format canonique (utilisé en dernier recours).
@@ -71,6 +76,7 @@ EXT_TO_FORMAT = {
     '.txt': 'txt', '.text': 'txt', '.log': 'txt',
     '.json': 'json', '.xml': 'xml', '.csv': 'csv', '.tsv': 'csv',
     '.zip': 'zip',
+    '.eps': 'eps', '.ps': 'eps',
 }
 
 # Formats interchangeables : ne pas signaler d'incohérence entre eux.
@@ -87,6 +93,8 @@ _TEXT_FORMATS = {'txt', 'md', 'html', 'svg', 'json', 'xml', 'csv'}
 _STRONG_TEXT_FORMATS = {'svg', 'html', 'json'}
 
 _HEAD_SIZE = 8192
+MAX_ZIP_ENTRIES = 10_000
+MAX_ZIP_DIRECTORY_BYTES = 8 * 1024 * 1024
 
 
 def family(fmt):
@@ -200,6 +208,8 @@ def _detect_signature(head, path):
         return 'tiff'
     if head.startswith(b'%PDF'):
         return 'pdf'
+    if head.startswith((b'%!PS', b'\xc5\xd0\xd3\xc6')):
+        return 'eps'
     if head.startswith(b'8BPS'):
         return 'psd'
     if head.startswith(b'\x00\x00\x00\x0cjP  \r\n\x87\n') or head[:4] == b'\xff\x4f\xff\x51':
@@ -250,30 +260,116 @@ def _ftyp_variant(brand):
     return None
 
 
+class _ZipDirectorySnapshot:
+    """Keep the checked ZIP metadata stable while ZipFile reads it."""
+
+    def __init__(self, stream, start, data):
+        self.stream = stream
+        self.start = start
+        self.data = data
+        self.end = start + len(data)
+
+    def seek(self, offset, whence=0):
+        if whence == os.SEEK_END:
+            return self.stream.seek(self.end + offset)
+        return self.stream.seek(offset, whence)
+
+    def tell(self):
+        return self.stream.tell()
+
+    def seekable(self):
+        return True
+
+    def read(self, size):
+        position = self.tell()
+        prefix = self.stream.read(min(size, max(0, self.start - position)))
+        position += len(prefix)
+        if position < self.start:
+            return prefix
+        offset = position - self.start
+        suffix = self.data[offset:offset + size - len(prefix)]
+        self.stream.seek(len(suffix), os.SEEK_CUR)
+        return prefix + suffix
+
+
+def bounded_zip_stream(stream):
+    # CPython reads at most the fixed end records and the 64 KiB comment.
+    # Reuse its ZIP64 parser so offsets agree with the subsequent ZipFile.
+    end = zipfile._EndRecData(stream)
+    if not end:
+        raise zipfile.BadZipFile("Répertoire central ZIP absent.")
+    _, disk, directory_disk, disk_count, count, size, _, _, _, directory_end = end
+    if disk or directory_disk or disk_count != count:
+        raise zipfile.BadZipFile("Archive ZIP multivolume.")
+    if size > MAX_ZIP_DIRECTORY_BYTES or count > MAX_ZIP_ENTRIES:
+        raise zipfile.BadZipFile("Répertoire central ZIP hors limites.")
+
+    if end[0] == zipfile.stringEndArchive64:
+        stream.seek(directory_end)
+        if stream.read(4) == zipfile.stringEndArchive:
+            # Python 3.12 reports the ordinary end record's location here.
+            directory_end -= zipfile.sizeEndCentDir64 + zipfile.sizeEndCentDir64Locator
+    start = directory_end - size
+    if start < 0:
+        raise zipfile.BadZipFile("Position du répertoire central ZIP invalide.")
+    stream.seek(0, os.SEEK_END)
+    metadata_size = stream.tell() - start
+    max_end_bytes = zipfile.ZIP_MAX_COMMENT + 1024
+    if not size <= metadata_size <= size + max_end_bytes:
+        raise zipfile.BadZipFile("Fin d’archive ZIP hors limites.")
+    stream.seek(start)
+    metadata = stream.read(metadata_size)
+    if len(metadata) != metadata_size:
+        raise zipfile.BadZipFile("Répertoire central ZIP tronqué.")
+
+    # The entry count in the end record is untrusted. Walk the actual records
+    # before allowing ZipFile to allocate a ZipInfo for each of them.
+    checked = _ZipDirectorySnapshot(stream, start, metadata)
+    if zipfile._EndRecData(checked) != end:
+        raise zipfile.BadZipFile("Répertoire central ZIP modifié pendant la lecture.")
+    header = struct.Struct(zipfile.structCentralDir)
+    position = entries = 0
+    while position < size:
+        if entries >= count or position + header.size > size:
+            raise zipfile.BadZipFile("Nombre d’entrées du répertoire ZIP invalide.")
+        fields = header.unpack_from(metadata, position)
+        if fields[0] != zipfile.stringCentralDir:
+            raise zipfile.BadZipFile("Entrée de répertoire ZIP invalide.")
+        position += header.size + sum(fields[12:15])
+        entries += 1
+    if position != size or entries != count:
+        raise zipfile.BadZipFile("Taille du répertoire central ZIP invalide.")
+    return checked
+
+
 def _zip_variant(path):
     """Un conteneur ZIP peut être un DOCX, XLSX, PPTX, ODT, EPUB..."""
     try:
-        with zipfile.ZipFile(path) as zf:
-            names = zf.namelist()
-            if 'mimetype' in names:
-                try:
-                    with zf.open('mimetype') as mf:
-                        mime = mf.read(256).decode('ascii', 'ignore').strip()
-                except Exception:
-                    mime = ''
-                if mime == 'application/epub+zip':
-                    return 'epub'
-                if mime.startswith('application/vnd.oasis.opendocument'):
-                    return 'odt'
-            if any(n.startswith('word/') for n in names):
-                return 'docx'
-            if any(n.startswith('xl/') for n in names):
-                return 'xlsx'
-            if any(n.startswith('ppt/') for n in names):
-                return 'pptx'
-    # Noms non UTF-8 ou version ZIP inconnue : archive illisible, pas un plantage.
+        with open(path, 'rb') as stream:
+            with zipfile.ZipFile(bounded_zip_stream(stream)) as archive:
+                return _classify_zip(archive)
     except (zipfile.BadZipFile, OSError, UnicodeDecodeError, NotImplementedError):
         return 'zip'
+
+
+def _classify_zip(zf):
+    names = zf.namelist()
+    if 'mimetype' in names:
+        try:
+            with zf.open('mimetype') as mf:
+                mime = mf.read(256).decode('ascii', 'ignore').strip()
+        except Exception:
+            mime = ''
+        if mime == 'application/epub+zip':
+            return 'epub'
+        if mime.startswith('application/vnd.oasis.opendocument'):
+            return 'odt'
+    if any(n.startswith('word/') for n in names):
+        return 'docx'
+    if any(n.startswith('xl/') for n in names):
+        return 'xlsx'
+    if any(n.startswith('ppt/') for n in names):
+        return 'pptx'
     return 'zip'
 
 

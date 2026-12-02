@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Tranche 1 sécurité, M3 : PDF -> image, plafond de pixels et de pages avant rendu.
 
 Données exclusivement fictives (CANARY_TEST_ / @example.test).

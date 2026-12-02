@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Correctif UX 3 (Majeur) : aucun dépôt ignoré en silence.
 
 Un dossier, un raccourci, un nom réservé ou un élément sans chemin déposé dans

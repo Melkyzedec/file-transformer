@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Tranche 2, mineurs : m1, m2, m5, m7 et m8 (m11 est couvert par frontend-state.cjs).
 
 Données exclusivement fictives (CANARY_TEST_ / @example.test).

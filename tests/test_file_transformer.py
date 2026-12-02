@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Suite de tests backend (FT-01 & FT-02) pour File Transformer.
 
 100 % isolée en TemporaryDirectory, 0 USD, sans dépendance externe à pytest.

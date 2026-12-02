@@ -1,4 +1,8 @@
+// SPDX-FileCopyrightText: 2026 Melkyzedec
+// SPDX-License-Identifier: AGPL-3.0-only
+
 const fs = require('node:fs');
+const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 // Test de logique uniquement : DOM et pont Python simulés, aucune conversion réelle.
@@ -178,7 +182,8 @@ const run = code => vm.runInContext(code, context);
   assert.ok(html.includes('>Échec<') && html.includes('>Terminé<'), 'Même vocabulaire que l\'historique');
 
   // UX2 : une erreur JavaScript inattendue est écrite sous le fichier ET dans l'historique.
-  context.window.pywebview.api.convert_single_file = async () => { throw new Error('CANARY_TEST_boom C:\\Users\\CANARY_TEST_prive'); };
+  const privateCanary = path.win32.join('C:/', 'Users', 'CANARY_TEST_prive');
+  context.window.pywebview.api.convert_single_file = async () => { throw new Error(`CANARY_TEST_boom ${privateCanary}`); };
   run('state.queue=[];state.history=[];addFilesToQueue([' + img('png', 'CANARY_TEST_js.png') + '])');
   await run('startBatchConversion()');
   assert.equal(run('state.queue[0].status'), 'error');

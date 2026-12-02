@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Melkyzedec
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // State management
 const state = {
   queue: [], // { id, path, name, ext, size, category, format, formatLabel, mismatch, supported, targetFormat, status, duration, error }

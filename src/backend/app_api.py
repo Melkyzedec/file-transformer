@@ -1,15 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 import errno
 import logging
 import os
 import re
+import shutil
+import stat
 import time
 import subprocess
 import traceback
 from itertools import count
+from contextlib import ExitStack
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 import webview
 import format_detector
+from output_directory import create_output, discard_output, pin_output_directory
 from converters.image_converter import ImageConverter
 from converters.document_converter import DocumentConverter
 from PIL import Image
@@ -306,10 +313,7 @@ class AppAPI:
                     ),
                 }
 
-        destination = Path(output_dir or os.path.dirname(input_path) or '.')
-        if not destination.is_dir():
-            return {'success': False, 'input_path': input_path, 'error': (
-                "Le dossier de destination n'existe plus. Choisissez-en un autre.")}
+        destination = Path(os.path.abspath(output_dir or os.path.dirname(input_path) or '.'))
 
         base_name = os.path.splitext(os.path.basename(input_path))[0]
         output_stem = f"{base_name}_converted"
@@ -329,17 +333,27 @@ class AppAPI:
                 return {'success': False, 'error': (
                     f"Ce fichier ({detection['label']}) ne peut pas être converti ici. Retirez-le de la liste.")}
 
-            # Un fichier temporaire encore verrouillé ne doit pas transformer en
-            # échec une conversion déjà publiée.
-            with TemporaryDirectory(prefix='.file-transformer-', dir=destination,
-                                    ignore_cleanup_errors=True) as directory:
-                staging = Path(directory)
-                first_output = Path(convert(input_path, str(staging / output_filename), options))
-                if not first_output.is_file():
-                    raise OSError('La conversion n’a produit aucun fichier.')
-                staged_files = sorted(staging.iterdir())
-                published = self._publish_outputs(staged_files, destination, output_stem)
-                final_output = published[first_output]
+            if any(self._is_link(path) for path in (destination, *destination.parents)):
+                raise NotADirectoryError("Le dossier de destination contient un lien ou une jonction. Choisissez le dossier réel.")
+            temporary_root = Path(gettempdir()).resolve()
+            if temporary_root.is_relative_to(destination):
+                temporary_root = Path.home().resolve()
+            if temporary_root.is_relative_to(destination):
+                raise PermissionError("Choisissez une destination distincte du dossier temporaire privé.")
+
+            with pin_output_directory(destination) as directory_handle:
+                # Un verrou antivirus au nettoyage ne transforme pas en échec
+                # une conversion déjà publiée.
+                with TemporaryDirectory(prefix='.file-transformer-', dir=temporary_root,
+                                        ignore_cleanup_errors=True) as directory:
+                    staging = Path(directory)
+                    first_output = Path(convert(input_path, str(staging / output_filename), options))
+                    if not first_output.is_file():
+                        raise OSError('La conversion n’a produit aucun fichier.')
+                    size = first_output.stat().st_size
+                    staged_files = sorted(staging.iterdir())
+                    published = self._publish_outputs(staged_files, destination, directory_handle, output_stem)
+                    final_output = published[first_output]
 
             for output_file in published.values():
                 self._register_allowed_open_path(output_file)
@@ -352,7 +366,7 @@ class AppAPI:
                 'output_path': str(final_output),
                 'output_name': final_output.name,
                 'duration': duration,
-                'size': final_output.stat().st_size
+                'size': size
             }
         except Exception as e:
             logger.debug("Échec de conversion de %s vers %s", input_path, target_format, exc_info=e)
@@ -372,6 +386,8 @@ class AppAPI:
         L'exception doit venir d'une instruction « raise Xxx(...) » de src/backend
         et ne pas recopier le message brut d'une bibliothèque.
         """
+        if getattr(error, 'winerror', None) is not None:
+            return False
         frames = traceback.extract_tb(error.__traceback__)
         if not frames:
             return False
@@ -463,56 +479,61 @@ class AppAPI:
         return bool(isjunction and isjunction(path))
 
     @staticmethod
-    def _rename_with_retry(source, target, attempts=5):
-        """Renommage Windows : un antivirus peut verrouiller brièvement un fichier neuf."""
+    def _with_permission_retry(operation, *args, attempts=5):
+        """Un antivirus peut verrouiller brièvement un fichier neuf sous Windows."""
         for attempt in range(1, attempts + 1):
             try:
-                source.rename(target)
-                return
+                return operation(*args)
             except PermissionError:
                 if attempt == attempts:
                     raise
                 time.sleep(0.1 * attempt)
 
     @staticmethod
-    def _publish_outputs(staged_files, destination, stem):
+    def _publish_outputs(staged_files, destination, directory_handle, stem):
         """Use one suffix for a whole conversion and never replace an existing file."""
-        windows = os.name == 'nt'
         for sequence in count(1):
             unique_stem = stem if sequence == 1 else f'{stem}_{sequence}'
             targets = {source: destination / (unique_stem + source.name[len(stem):])
                        for source in staged_files}
+            occupied = False
             for target in targets.values():
-                if target.is_dir():
+                try:
+                    if os.name == 'nt':
+                        info = target.lstat()
+                    else:
+                        info = os.stat(target.name, dir_fd=directory_handle, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISDIR(info.st_mode):
                     raise IsADirectoryError(f'Un dossier occupe la sortie : {target.name}')
-            if any(os.path.lexists(target) for target in targets.values()):
+                occupied = True
+            if occupied:
                 continue
 
-            moved = {}
-            try:
-                for source, target in targets.items():
-                    # Windows rename refuses to replace. POSIX rename would overwrite.
-                    if windows:
-                        AppAPI._rename_with_retry(source, target)
-                    else:
-                        os.link(source, target)
-                    moved[source] = target
-            except OSError as error:
-                leftovers = []
-                for source, target in reversed(list(moved.items())):
-                    try:
-                        if windows:
-                            AppAPI._rename_with_retry(target, source)
-                        else:
-                            target.unlink()
-                    except OSError:
-                        leftovers.append(target.name)
-                if leftovers:
-                    raise OSError(f'Sorties partielles : {", ".join(leftovers)}') from error
-                if not isinstance(error, FileExistsError):
-                    raise
-            else:
-                return targets
+            with ExitStack() as opened:
+                created = {}
+                try:
+                    for target in targets.values():
+                        stream = AppAPI._with_permission_retry(create_output, directory_handle, target.name)
+                        created[target] = opened.enter_context(stream)
+                    for source, target in targets.items():
+                        with source.open('rb') as stream:
+                            shutil.copyfileobj(stream, created[target])
+                            created[target].flush()
+                except OSError as error:
+                    leftovers = []
+                    for target, stream in reversed(list(created.items())):
+                        try:
+                            discard_output(directory_handle, target.name, stream)
+                        except OSError:
+                            leftovers.append(target.name)
+                    if leftovers:
+                        raise OSError(f'Sorties partielles : {", ".join(leftovers)}') from error
+                    if not isinstance(error, FileExistsError):
+                        raise
+                else:
+                    return targets
 
     @staticmethod
     def _normalize_path_key(path_value):

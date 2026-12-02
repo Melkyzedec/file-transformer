@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Correctif UX 4 (Majeur) : messages d'erreur en français clair, sans chemin.
 
 Chaque échec affiché à l'écran donne une cause probable et une action, en
@@ -12,7 +15,7 @@ import io
 import sys
 import unittest
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 import imagecodecs
@@ -33,7 +36,7 @@ RAW_MARKERS = (
 )
 ACTIONS = ("Ouvrez", "Réessayez", "Choisissez", "Retirez", "Réduisez", "Réenregistrez",
            "Renommez", "Ajoutez", "Enregistrez", "Fermez", "Libérez", "Exportez")
-PRIVATE = "C:\\Users\\CANARY_TEST_prive"
+PRIVATE = str(PureWindowsPath("C:/", "Users", "CANARY_TEST_prive"))
 
 
 def _bytes(img, fmt):
