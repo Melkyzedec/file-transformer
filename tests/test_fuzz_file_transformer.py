@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Fuzzing déterministe des entrées des détecteurs et convertisseurs."""
 
 import random

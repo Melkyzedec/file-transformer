@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Correctif UX 1 (Critique) : zéro option morte.
 
 Le test croise la table de l'interface (src/frontend/app.js, exécutée par Node)

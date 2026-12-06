@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Tranche 2, M6 : tests comportementaux des garde-fous anti-bombe et anti-lien.
 
 Données exclusivement fictives (CANARY_TEST_ / @example.test).

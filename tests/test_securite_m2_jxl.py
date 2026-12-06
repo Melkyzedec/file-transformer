@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Tranche 1 sécurité, M2 : JXL -> plafond de pixels vérifié avant décodage.
 
 Données exclusivement fictives (CANARY_TEST_ / @example.test).

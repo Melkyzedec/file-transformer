@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 Melkyzedec -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+
 # File Transformer
 
 Application Windows pour convertir des images (PNG, JPEG/JFIF, WebP, JXL, ICO, GIF, BMP, TIFF, HEIC/HEIF, SVG/SVGZ) et des documents (PDF, DOCX, Markdown, HTML, TXT). Le format d’entrée est détecté à partir du contenu du fichier. Des raccourcis permettent notamment de convertir une image PNG en WebP ou d’exporter les pages d’un PDF en images, texte ou HTML.
@@ -28,8 +31,12 @@ Application Windows pour convertir des images (PNG, JPEG/JFIF, WebP, JXL, ICO, G
 
 ## Signaler un problème ou contribuer
 
-En cas de souci, lancez l’application depuis PowerShell (ou via `Lancer File Transformer.bat debug`) pour afficher le message d’erreur. Ouvrez une issue en indiquant la version de Windows, la version de Python, l’étape concernée et un fichier fictif reproduisant le problème (aucune donnée personnelle). Les propositions d’amélioration sont bienvenues par pull request.
+En cas de souci, lancez l’application depuis PowerShell (ou via `Lancer File Transformer.bat debug`) pour afficher le message d’erreur. Signalez les problèmes et proposez vos améliorations dans les Issues GitHub. Les règles de contribution et de signalement privé sont décrites dans [CONTRIBUTING.md](./CONTRIBUTING.md).
 
-## Licence
+## Licence / License
 
-Ce projet est distribué sous [licence MIT](LICENSE). Les dépendances Python et le runtime WebView2 s’installent séparément et restent soumis à leurs propres licences. Voir [Dépendances et licences](THIRD_PARTY.md).
+**Français** — File Transformer est distribué sous la licence **GNU Affero General Public License v3.0 uniquement (`AGPL-3.0-only`)**. Il est libre et gratuit pour un usage personnel, interne ou open source dans les conditions de la licence. Une **licence commerciale** est disponible sur demande pour intégrer, modifier ou distribuer le projet dans un produit ou service SaaS propriétaire sans publier le code source. [Texte de la licence](./LICENSE) · [Contacter Melkyzedec](https://github.com/Melkyzedec)
+
+**English** — File Transformer is licensed under the **GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)**. It is free and open source for personal, internal, or open-source use under the license terms. A **commercial license** is available on request to integrate, modify, or distribute the project in a proprietary product or SaaS offering without publishing the source code. [License text](./LICENSE) · [Contact Melkyzedec](https://github.com/Melkyzedec)
+
+Les dépendances Python et le runtime WebView2 sont distribués sous leurs propres licences. [Dépendances et licences](./THIRD_PARTY.md)

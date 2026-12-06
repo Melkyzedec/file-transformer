@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 from contextlib import suppress
 import gzip
 import io
@@ -9,6 +12,7 @@ from PIL import Image, ImageOps
 import resvg_py
 
 from converters.options import parse_keep_aspect_ratio, parse_quality
+from raster_formats import PIL_RASTER_FORMATS, is_svg_raster_data_uri
 
 with suppress(Exception):
     import pillow_heif
@@ -383,7 +387,7 @@ class ImageConverter:
     @staticmethod
     def _open_image(input_path: str, options: dict = None) -> Image.Image:
         try:
-            return Image.open(input_path)
+            return Image.open(input_path, formats=PIL_RASTER_FORMATS)
         except Exception as e:
             source_format = (options or {}).get('source_format')
             ext = os.path.splitext(input_path)[1].lower()
@@ -444,7 +448,7 @@ class ImageConverter:
 
     @staticmethod
     def _strip_external_svg_references(svg_text: str) -> str:
-        """Retire tout href qui n'est ni interne (#id) ni intégré (data:).
+        """Conserve les références internes et les images matricielles intégrées validées.
 
         resvg lit sinon les fichiers locaux désignés par <image href="...">.
         Le document est analysé (entités internes développées, entités externes
@@ -460,7 +464,7 @@ class ImageConverter:
                 if name.rsplit('}', 1)[-1] != 'href':
                     continue
                 value = element.attrib[name].strip()
-                if not (value.startswith('#') or value[:5].lower() == 'data:'):
+                if not (value.startswith('#') or is_svg_raster_data_uri(value)):
                     del element.attrib[name]
         return ET.tostring(root, encoding='unicode')
 
@@ -523,7 +527,7 @@ class ImageConverter:
 
         try:
             png_bytes = resvg_py.svg_to_bytes(svg_string=svg_text, zoom=zoom)
-            with Image.open(io.BytesIO(png_bytes)) as img:
+            with Image.open(io.BytesIO(png_bytes), formats=('PNG',)) as img:
                 img = ImageConverter._resize_image(img, options)
                 return ImageConverter.convert_image_obj(img, output_path, options)
         except Exception as e:

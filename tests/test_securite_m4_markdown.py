@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Melkyzedec
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Tranche 1 sécurité, M4 : Markdown -> HTML sans HTML actif.
 
 Données exclusivement fictives (CANARY_TEST_ / @example.test).
@@ -41,6 +44,9 @@ class TestM4MarkdownSansHtmlActif(_TempCase):
 
     def test_markdown_html_output_contains_no_active_content(self):
         html_text = self._md_to_html()
+        csp_meta = '<meta http-equiv="Content-Security-Policy" content="img-src data:">'
+        self.assertIn(csp_meta, html_text)
+        html_text = html_text.replace(csp_meta, "", 1)
         self.assertEqual(_active_html_findings(html_text), [])
         self.assertIn("&lt;script&gt;", html_text, msg="Le HTML brut doit rester visible en texte")
 
